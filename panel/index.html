@@ -8,6 +8,11 @@
     color: var(--oc-fg, inherit);
     font: inherit;
   }
+  #actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
   #status {
     min-height: 1.4em;
     margin: 12px 0 0;
@@ -17,6 +22,9 @@
   #status[data-kind="success"] { color: var(--oc-success-text, inherit); }
   #status[data-kind="info"] { color: var(--oc-info-text, inherit); }
 </style>
-<div id="launch"></div>
+<div id="actions">
+  <div id="launch"></div>
+  <div id="refresh"></div>
+</div>
 <p id="status"></p>
 <script type="module" src="./main.js"></script>

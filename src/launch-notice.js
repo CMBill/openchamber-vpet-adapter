@@ -6,3 +6,9 @@ export function launchNotice(status) {
   }
   return { kind: "error", message: "没能启动桌宠。" };
 }
+
+export function runningNotice(running) {
+  if (running === true) return { kind: "success", message: "桌宠正在运行。" };
+  if (running === false) return { kind: "info", message: "桌宠未在运行。" };
+  return { kind: "error", message: "没能查到桌宠状态。" };
+}

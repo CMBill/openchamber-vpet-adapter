@@ -1,30 +1,42 @@
 import { connectHost } from "@openchamber/sdk";
 import { applyHostReady, mountButton } from "@openchamber/sdk/ui";
-import { requestLaunch } from "./launch-client.js";
+import { requestLaunch, requestRunning } from "./launch-client.js";
 
 const host = connectHost();
 const status = document.querySelector("#status");
-let button;
+let launchButton;
+let refreshButton;
+let busy = false;
 
 host.onReady((ctx) => {
   applyHostReady(ctx, document.documentElement);
-  if (button) return;
-  button = mountButton(document.querySelector("#launch"), {
+  if (launchButton) return;
+  launchButton = mountButton(document.querySelector("#launch"), {
     label: "启动桌宠",
     variant: "outline",
-    onClick: launch,
+    onClick: () => run("正在启动…", () => requestLaunch(host)),
+  });
+  refreshButton = mountButton(document.querySelector("#refresh"), {
+    label: "刷新状态",
+    variant: "outline",
+    onClick: () => run("正在查询…", () => requestRunning(host)),
   });
 });
 
-async function launch() {
-  button.update({ disabled: true });
-  status.textContent = "正在启动…";
+async function run(pending, request) {
+  if (busy) return;
+  busy = true;
+  launchButton.update({ disabled: true });
+  refreshButton.update({ disabled: true });
+  status.textContent = pending;
   delete status.dataset.kind;
   try {
-    const notice = await requestLaunch(host);
+    const notice = await request();
     status.textContent = notice.message;
     status.dataset.kind = notice.kind;
   } finally {
-    button.update({ disabled: false });
+    busy = false;
+    launchButton.update({ disabled: false });
+    refreshButton.update({ disabled: false });
   }
 }

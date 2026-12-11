@@ -865,6 +865,15 @@ var hostServer = http.createServer(async (req, res) => {
       sendJson(res, 200, { ok: true });
       return;
     }
+    if (req.method === "GET" && url.pathname === "/vpet/running") {
+      try {
+        sendJson(res, 200, { ok: true, running: await petIsRunning() });
+      } catch (error) {
+        console.error("VPet status failed.", error);
+        sendJson(res, 500, { ok: false });
+      }
+      return;
+    }
     if (req.method === "POST" && url.pathname === "/vpet/launch") {
       await readBody(req);
       try {

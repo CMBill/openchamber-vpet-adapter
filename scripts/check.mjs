@@ -13,10 +13,12 @@ const problems = [];
 if (/from\s+["']@openchamber\/sdk/.test(code)) problems.push("service/main.js still imports @openchamber/sdk");
 if (!code.includes("OPENCHAMBER_SERVICE_PORT")) problems.push("service/main.js never reads OPENCHAMBER_SERVICE_PORT");
 if (!code.includes("/vpet/launch")) problems.push("service/main.js has no /vpet/launch route");
+if (!code.includes("/vpet/running")) problems.push("service/main.js has no /vpet/running route");
 if (/from\s+["']@openchamber\/sdk/.test(background)) problems.push("background/main.js still imports @openchamber/sdk");
 if (!background.includes("/vpet/launch")) problems.push("background/main.js never calls /vpet/launch");
 if (/from\s+["']@openchamber\/sdk/.test(panel)) problems.push("panel/main.js still imports @openchamber/sdk");
 if (!panel.includes("/vpet/launch")) problems.push("panel/main.js never calls /vpet/launch");
+if (!panel.includes("/vpet/running")) problems.push("panel/main.js never calls /vpet/running");
 if (problems.length > 0) {
   for (const problem of problems) console.error(problem);
   process.exit(1);

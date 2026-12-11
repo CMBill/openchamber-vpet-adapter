@@ -1682,13 +1682,16 @@ async function requestLaunch(host2) {
   }
   return launchNotice(status);
 }
-function readStatus(body) {
+function readJson(body) {
   try {
-    const parsed = JSON.parse(body || "");
-    return typeof parsed?.status === "string" ? parsed.status : "";
+    return JSON.parse(body || "");
   } catch {
-    return "";
+    return null;
   }
+}
+function readStatus(body) {
+  const parsed = readJson(body);
+  return typeof parsed?.status === "string" ? parsed.status : "";
 }
 
 // src/background.js

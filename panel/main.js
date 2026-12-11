@@ -2154,6 +2154,11 @@ function launchNotice(status2) {
   }
   return { kind: "error", message: "\u6CA1\u80FD\u542F\u52A8\u684C\u5BA0\u3002" };
 }
+function runningNotice(running) {
+  if (running === true) return { kind: "success", message: "\u684C\u5BA0\u6B63\u5728\u8FD0\u884C\u3002" };
+  if (running === false) return { kind: "info", message: "\u684C\u5BA0\u672A\u5728\u8FD0\u884C\u3002" };
+  return { kind: "error", message: "\u6CA1\u80FD\u67E5\u5230\u684C\u5BA0\u72B6\u6001\u3002" };
+}
 
 // src/launch-client.js
 async function requestLaunch(host2) {
@@ -2166,37 +2171,64 @@ async function requestLaunch(host2) {
   }
   return launchNotice(status2);
 }
-function readStatus(body) {
+async function requestRunning(host2) {
   try {
-    const parsed = JSON.parse(body || "");
-    return typeof parsed?.status === "string" ? parsed.status : "";
+    const result = await host2.serviceRequest({ method: "GET", path: "/vpet/running" });
+    return runningNotice(readRunning(result.body));
   } catch {
-    return "";
+    return runningNotice(null);
   }
+}
+function readJson(body) {
+  try {
+    return JSON.parse(body || "");
+  } catch {
+    return null;
+  }
+}
+function readStatus(body) {
+  const parsed = readJson(body);
+  return typeof parsed?.status === "string" ? parsed.status : "";
+}
+function readRunning(body) {
+  const parsed = readJson(body);
+  return typeof parsed?.running === "boolean" ? parsed.running : null;
 }
 
 // src/panel.js
 var host = connectHost();
 var status = document.querySelector("#status");
-var button2;
+var launchButton;
+var refreshButton;
+var busy = false;
 host.onReady((ctx) => {
   applyHostReady(ctx, document.documentElement);
-  if (button2) return;
-  button2 = mountButton(document.querySelector("#launch"), {
+  if (launchButton) return;
+  launchButton = mountButton(document.querySelector("#launch"), {
     label: "\u542F\u52A8\u684C\u5BA0",
     variant: "outline",
-    onClick: launch
+    onClick: () => run("\u6B63\u5728\u542F\u52A8\u2026", () => requestLaunch(host))
+  });
+  refreshButton = mountButton(document.querySelector("#refresh"), {
+    label: "\u5237\u65B0\u72B6\u6001",
+    variant: "outline",
+    onClick: () => run("\u6B63\u5728\u67E5\u8BE2\u2026", () => requestRunning(host))
   });
 });
-async function launch() {
-  button2.update({ disabled: true });
-  status.textContent = "\u6B63\u5728\u542F\u52A8\u2026";
+async function run(pending, request) {
+  if (busy) return;
+  busy = true;
+  launchButton.update({ disabled: true });
+  refreshButton.update({ disabled: true });
+  status.textContent = pending;
   delete status.dataset.kind;
   try {
-    const notice = await requestLaunch(host);
+    const notice = await request();
     status.textContent = notice.message;
     status.dataset.kind = notice.kind;
   } finally {
-    button2.update({ disabled: false });
+    busy = false;
+    launchButton.update({ disabled: false });
+    refreshButton.update({ disabled: false });
   }
 }

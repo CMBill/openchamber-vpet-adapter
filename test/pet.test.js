@@ -8,8 +8,8 @@ import {
   steamLibraryRoots,
   tasklistShowsPet,
 } from "../src/pet.js";
-import { requestLaunch } from "../src/launch-client.js";
-import { launchNotice } from "../src/launch-notice.js";
+import { requestLaunch, requestRunning } from "../src/launch-client.js";
+import { launchNotice, runningNotice } from "../src/launch-notice.js";
 
 const libraryVdf = `
 "libraryfolders"
@@ -134,6 +134,27 @@ test("the panel reads the launch status from the service", async () => {
     serviceRequest: async () => ({ status: 200, body: JSON.stringify({ status: "already-running" }) }),
   });
   assert.equal(notice.message, "桌宠已经在运行。");
+});
+
+test("the panel reads whether the pet is running", async () => {
+  const running = await requestRunning({
+    serviceRequest: async () => ({ status: 200, body: JSON.stringify({ running: false }) }),
+  });
+  assert.equal(running.message, "桌宠未在运行。");
+  const up = await requestRunning({
+    serviceRequest: async () => ({ status: 200, body: JSON.stringify({ running: true }) }),
+  });
+  assert.equal(up.kind, "success");
+});
+
+test("a failed status check stays an error", async () => {
+  const notice = await requestRunning({
+    serviceRequest: async () => {
+      throw new Error("down");
+    },
+  });
+  assert.equal(notice.message, "没能查到桌宠状态。");
+  assert.equal(runningNotice("nope").kind, "error");
 });
 
 test("launch notices stay specific", () => {

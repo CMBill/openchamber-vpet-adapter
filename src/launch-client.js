@@ -1,4 +1,4 @@
-import { launchNotice } from "./launch-notice.js";
+import { launchNotice, runningNotice } from "./launch-notice.js";
 
 export async function requestLaunch(host) {
   let status = "failed";
@@ -11,11 +11,29 @@ export async function requestLaunch(host) {
   return launchNotice(status);
 }
 
-function readStatus(body) {
+export async function requestRunning(host) {
   try {
-    const parsed = JSON.parse(body || "");
-    return typeof parsed?.status === "string" ? parsed.status : "";
+    const result = await host.serviceRequest({ method: "GET", path: "/vpet/running" });
+    return runningNotice(readRunning(result.body));
   } catch {
-    return "";
+    return runningNotice(null);
   }
+}
+
+function readJson(body) {
+  try {
+    return JSON.parse(body || "");
+  } catch {
+    return null;
+  }
+}
+
+function readStatus(body) {
+  const parsed = readJson(body);
+  return typeof parsed?.status === "string" ? parsed.status : "";
+}
+
+function readRunning(body) {
+  const parsed = readJson(body);
+  return typeof parsed?.running === "boolean" ? parsed.running : null;
 }

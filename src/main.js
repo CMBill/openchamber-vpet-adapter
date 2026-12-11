@@ -5,7 +5,7 @@ import { createServiceHost, readSessionEventRequest } from "@openchamber/sdk";
 import { bridgePath, createInstanceId, createToken, removeBridgeIfOwner, writeBridge } from "./bridge.js";
 import { runChat } from "./chat.js";
 import { createDigest } from "./digest.js";
-import { launchPet } from "./pet.js";
+import { launchPet, petIsRunning } from "./pet.js";
 import { ensureWorkspace, workspaceDirectory } from "./workspace.js";
 
 const PORT = process.env.OPENCHAMBER_SERVICE_PORT;
@@ -137,6 +137,15 @@ const hostServer = http.createServer(async (req, res) => {
         }
       });
       sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/vpet/running") {
+      try {
+        sendJson(res, 200, { ok: true, running: await petIsRunning() });
+      } catch (error) {
+        console.error("VPet status failed.", error);
+        sendJson(res, 500, { ok: false });
+      }
       return;
     }
     if (req.method === "POST" && url.pathname === "/vpet/launch") {
