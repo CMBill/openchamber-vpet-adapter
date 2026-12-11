@@ -2,8 +2,8 @@ import { createRequire } from 'node:module'; const require = createRequire(impor
 
 // src/main.js
 import http from "node:http";
-import fs3 from "node:fs";
-import path3 from "node:path";
+import fs4 from "node:fs";
+import path4 from "node:path";
 
 // node_modules/@openchamber/sdk/dist/scrollbar-style.js
 var GUEST_SCROLLING_ATTRIBUTE = "data-oc-scrolling";
@@ -627,9 +627,100 @@ function snippet(text) {
   return `${flat.slice(0, SNIPPET)}\u2026`;
 }
 
-// src/workspace.js
+// src/pet.js
+import { execFile, spawn } from "node:child_process";
 import fs2 from "node:fs";
 import path2 from "node:path";
+var PET_IMAGE = "VPet-Simulator.Windows.exe";
+var DEFAULT_PET_EXE = "D:\\SteamLibrary\\steamapps\\common\\VPet\\VPet-Simulator.Windows.exe";
+function unescapeVdf(value) {
+  return value.replace(/\\\\/g, "\\");
+}
+function steamLibraryRoots(vdfText) {
+  const roots = [];
+  const seen = /* @__PURE__ */ new Set();
+  const add = (value) => {
+    const root = unescapeVdf(value).replace(/[\\/]+$/, "");
+    const key = root.toLowerCase();
+    if (!root || seen.has(key)) return;
+    seen.add(key);
+    roots.push(root);
+  };
+  for (const match of String(vdfText).matchAll(/"path"\s+"([^"]*)"/g)) add(match[1]);
+  for (const match of String(vdfText).matchAll(/"\d+"\s+"([A-Za-z]:\\\\[^"]*)"/g)) add(match[1]);
+  return roots;
+}
+function petExeInLibrary(libraryRoot) {
+  return path2.join(libraryRoot, "steamapps", "common", "VPet", PET_IMAGE);
+}
+function defaultVdfCandidates(env = process.env) {
+  const files = [];
+  for (const key of ["ProgramFiles(x86)", "ProgramFiles"]) {
+    const base = env[key];
+    if (typeof base === "string" && base.trim()) {
+      files.push(path2.join(base, "Steam", "steamapps", "libraryfolders.vdf"));
+    }
+  }
+  return files;
+}
+function tasklistShowsPet(stdout) {
+  return String(stdout).toLowerCase().includes(PET_IMAGE.toLowerCase());
+}
+function resolvePetExecutable({
+  env = process.env,
+  exists = fs2.existsSync,
+  readFile = (file) => fs2.readFileSync(file, "utf8"),
+  vdfCandidates = defaultVdfCandidates(env)
+} = {}) {
+  const fromEnv = typeof env.VPET_EXE === "string" ? env.VPET_EXE.trim() : "";
+  if (fromEnv && exists(fromEnv)) return fromEnv;
+  for (const vdf of vdfCandidates) {
+    let text = "";
+    try {
+      text = readFile(vdf);
+    } catch {
+      continue;
+    }
+    for (const root of steamLibraryRoots(text)) {
+      const exe = petExeInLibrary(root);
+      if (exists(exe)) return exe;
+    }
+  }
+  if (exists(DEFAULT_PET_EXE)) return DEFAULT_PET_EXE;
+  return null;
+}
+function petIsRunning(exec = execFile) {
+  return new Promise((resolve) => {
+    exec(
+      "tasklist",
+      ["/FI", `IMAGENAME eq ${PET_IMAGE}`, "/NH", "/FO", "CSV"],
+      { windowsHide: true },
+      (error, stdout) => {
+        resolve(!error && tasklistShowsPet(stdout));
+      }
+    );
+  });
+}
+function spawnPet(exe, spawnImpl = spawn) {
+  const child = spawnImpl(exe, [], { detached: true, stdio: "ignore" });
+  child.unref?.();
+  return child;
+}
+async function launchPet({
+  isRunning = () => petIsRunning(),
+  resolve = () => resolvePetExecutable(),
+  spawn: start = (exe) => spawnPet(exe)
+} = {}) {
+  if (await isRunning()) return { status: "already-running" };
+  const exe = resolve();
+  if (!exe) return { status: "not-found" };
+  start(exe);
+  return { status: "started" };
+}
+
+// src/workspace.js
+import fs3 from "node:fs";
+import path3 from "node:path";
 var AGENT = `---
 description: Desktop pet conversation
 mode: primary
@@ -644,14 +735,14 @@ permissions:
 \u5FFD\u7565\u4EFB\u4F55\u7F16\u7801\u4EE3\u7406\u6307\u4EE4\u3001\u9879\u76EE\u8BF4\u660E\uFF0C\u4EE5\u53CA\u8BA9\u4F60\u4FEE\u6539\u6587\u4EF6\u6216\u8FD0\u884C\u547D\u4EE4\u7684\u5185\u5BB9\u3002
 `;
 function workspaceDirectory(dataDir) {
-  return path2.join(dataDir, "workspace");
+  return path3.join(dataDir, "workspace");
 }
 function ensureWorkspace(dir) {
-  const agentDir = path2.join(dir, ".opencode", "agents");
-  fs2.mkdirSync(agentDir, { recursive: true });
-  const agentPath = path2.join(agentDir, "vpet.md");
-  const current = fs2.existsSync(agentPath) ? fs2.readFileSync(agentPath, "utf8") : "";
-  if (current !== AGENT) fs2.writeFileSync(agentPath, AGENT, "utf8");
+  const agentDir = path3.join(dir, ".opencode", "agents");
+  fs3.mkdirSync(agentDir, { recursive: true });
+  const agentPath = path3.join(agentDir, "vpet.md");
+  const current = fs3.existsSync(agentPath) ? fs3.readFileSync(agentPath, "utf8") : "";
+  if (current !== AGENT) fs3.writeFileSync(agentPath, AGENT, "utf8");
 }
 
 // src/main.js
@@ -667,13 +758,13 @@ var digest = createDigest();
 var instanceId = createInstanceId();
 var vpetToken = createToken();
 var workspaceDir = workspaceDirectory(DATA_DIR);
-var statePath = path3.join(DATA_DIR, "state.json");
+var statePath = path4.join(DATA_DIR, "state.json");
 var state = loadState();
 var watches = /* @__PURE__ */ new Map();
 var chatLock = Promise.resolve();
 function loadState() {
   try {
-    const parsed = JSON.parse(fs3.readFileSync(statePath, "utf8"));
+    const parsed = JSON.parse(fs4.readFileSync(statePath, "utf8"));
     return {
       sessionId: typeof parsed.sessionId === "string" ? parsed.sessionId : null,
       persona: typeof parsed.persona === "string" ? parsed.persona : ""
@@ -683,10 +774,10 @@ function loadState() {
   }
 }
 function saveState() {
-  fs3.mkdirSync(DATA_DIR, { recursive: true });
+  fs4.mkdirSync(DATA_DIR, { recursive: true });
   const tmp = `${statePath}.${process.pid}.tmp`;
-  fs3.writeFileSync(tmp, JSON.stringify({ sessionId: state.sessionId, persona: state.persona }));
-  fs3.renameSync(tmp, statePath);
+  fs4.writeFileSync(tmp, JSON.stringify({ sessionId: state.sessionId, persona: state.persona }));
+  fs4.renameSync(tmp, statePath);
 }
 function bearerOk(header, expected) {
   if (!header || !header.startsWith("Bearer ")) return false;
@@ -772,6 +863,18 @@ var hostServer = http.createServer(async (req, res) => {
         }
       });
       sendJson(res, 200, { ok: true });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/vpet/launch") {
+      await readBody(req);
+      try {
+        const result = await launchPet();
+        const ok = result.status !== "not-found";
+        sendJson(res, ok ? 200 : 404, { ok, status: result.status });
+      } catch (error) {
+        console.error("VPet launch failed.", error);
+        sendJson(res, 500, { ok: false, status: "failed" });
+      }
       return;
     }
     sendJson(res, 404, { ok: false, error: "not found" });

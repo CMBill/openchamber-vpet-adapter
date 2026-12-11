@@ -2,6 +2,8 @@
 
 OpenChamber 启动时会拉起这里的本地服务。桌宠插件只跟这个服务说话。
 
+右侧图标条会出现 VPet。点开后，侧栏里有「启动桌宠」按钮，结果直接写在按钮下面。聊天框里发送 `/vpet` 也可以启动。已经在运行，或没找到程序时，会说明原因。程序默认从 Steam 库里的 `VPet-Simulator.Windows.exe` 找；找不到时再用 `D:\SteamLibrary\steamapps\common\VPet\VPet-Simulator.Windows.exe`。安装位置不同就设置环境变量 `VPET_EXE`，指向那个 exe。
+
 ## 构建
 
 ```powershell

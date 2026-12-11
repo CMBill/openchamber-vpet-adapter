@@ -1,0 +1,31 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>VPet</title>
+<style>
+  body {
+    margin: 16px;
+    color: inherit;
+    background: transparent;
+    font: 14px/1.4 system-ui, sans-serif;
+  }
+  button {
+    border: 1px solid currentColor;
+    border-radius: 8px;
+    background: transparent;
+    color: inherit;
+    padding: 8px 14px;
+    font: inherit;
+    cursor: pointer;
+  }
+  button:disabled {
+    cursor: default;
+    opacity: 0.6;
+  }
+  p {
+    min-height: 1.4em;
+    margin: 12px 0 0;
+  }
+</style>
+<button id="launch" type="button">启动桌宠</button>
+<p id="status"></p>
+<script type="module" src="./main.js"></script>

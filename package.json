@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "esbuild src/main.js --bundle --platform=node --format=esm --outfile=service/main.js --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\"",
+    "build": "esbuild src/main.js --bundle --platform=node --format=esm --outfile=service/main.js --banner:js=\"import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);\" && esbuild src/background.js --bundle --platform=browser --format=esm --outfile=background/main.js && esbuild src/panel.js --bundle --platform=browser --format=esm --outfile=panel/main.js",
     "test": "node --test test/*.test.js",
     "check": "node scripts/check.mjs",
     "smoke": "node scripts/smoke.mjs"
@@ -25,6 +25,9 @@
     "icon": "chat-smile-2",
     "version": "0.1.0",
     "contributes": {
+      "panel": {
+        "entry": "panel/index.html"
+      },
       "service": {
         "entry": "service/main.js",
         "runtime": "host",
@@ -33,6 +36,15 @@
       "sessionControl": {
         "content": true
       },
+      "background": {
+        "entry": "background/index.html"
+      },
+      "commands": [
+        {
+          "name": "vpet",
+          "description": "启动桌宠"
+        }
+      ],
       "sessionEvents": {
         "events": [
           "turn-started",
