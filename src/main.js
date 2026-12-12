@@ -6,6 +6,12 @@ import { bridgePath, createInstanceId, createToken, removeBridgeIfOwner, writeBr
 import { runChat } from "./chat.js";
 import { createDigest } from "./digest.js";
 import { launchPet, petIsRunning } from "./pet.js";
+import {
+  MODEL_CATALOG_TTL_MS,
+  loadModelCatalog,
+  readOpenChamberSettings,
+  validateModelSettings,
+} from "./model-settings.js";
 import { ensureWorkspace, workspaceDirectory } from "./workspace.js";
 
 const PORT = process.env.OPENCHAMBER_SERVICE_PORT;
@@ -27,6 +33,8 @@ const state = loadState();
 /** @type {Map<string, Set<ReturnType<import("./turn.js").createTurnWatch>>>} */
 const watches = new Map();
 let chatLock = Promise.resolve();
+let catalogCache = { at: 0, value: null };
+let catalogPromise = null;
 
 function loadState() {
   try {
@@ -34,17 +42,49 @@ function loadState() {
     return {
       sessionId: typeof parsed.sessionId === "string" ? parsed.sessionId : null,
       persona: typeof parsed.persona === "string" ? parsed.persona : "",
+      model: typeof parsed.model === "string" ? parsed.model : "",
+      variant: typeof parsed.variant === "string" ? parsed.variant : "",
+      variants: Array.isArray(parsed.variants) ? parsed.variants.filter((item) => typeof item === "string") : [],
     };
   } catch {
-    return { sessionId: null, persona: "" };
+    return { sessionId: null, persona: "", model: "", variant: "", variants: [] };
   }
 }
 
 function saveState() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const tmp = `${statePath}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify({ sessionId: state.sessionId, persona: state.persona }));
+  fs.writeFileSync(
+    tmp,
+    JSON.stringify({
+      sessionId: state.sessionId,
+      persona: state.persona,
+      model: state.model,
+      variant: state.variant,
+      variants: state.variants,
+    }),
+  );
   fs.renameSync(tmp, statePath);
+}
+
+async function readModelCatalog() {
+  if (catalogCache.value && Date.now() - catalogCache.at <= MODEL_CATALOG_TTL_MS) {
+    return catalogCache.value;
+  }
+  if (catalogPromise) return catalogPromise;
+  catalogPromise = (async () => {
+    try {
+      const value = await loadModelCatalog({
+        settings: readOpenChamberSettings(),
+        workspaceDir,
+      });
+      catalogCache = { at: Date.now(), value };
+      return value;
+    } finally {
+      catalogPromise = null;
+    }
+  })();
+  return catalogPromise;
 }
 
 function bearerOk(header, expected) {
@@ -146,6 +186,52 @@ const hostServer = http.createServer(async (req, res) => {
         console.error("VPet status failed.", error);
         sendJson(res, 500, { ok: false });
       }
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/vpet/model-settings") {
+      sendJson(res, 200, { ok: true, model: state.model, variant: state.variant, variants: state.variants });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/vpet/models") {
+      try {
+        const catalog = await readModelCatalog();
+        sendJson(res, 200, { ok: true, ...catalog });
+      } catch (error) {
+        console.error("VPet model list failed.", error);
+        sendJson(res, 500, { ok: false, error: "读不到模型列表。" });
+      }
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/vpet/model-settings") {
+      let body;
+      try {
+        body = JSON.parse(await readBody(req));
+      } catch {
+        sendJson(res, 400, { ok: false, error: "设置格式不对。" });
+        return;
+      }
+      const checked = validateModelSettings({
+        model: body?.model,
+        variant: body?.variant,
+        catalog: catalogCache.value,
+        clientVariants: body?.variants,
+      });
+      if (!checked.ok) {
+        sendJson(res, 400, { ok: false, error: checked.error, code: checked.code });
+        return;
+      }
+      await enqueue(async () => {
+        const changed = checked.model !== state.model || checked.variant !== state.variant;
+        state.model = checked.model;
+        state.variant = checked.variant;
+        state.variants = checked.variants;
+        if (changed && state.sessionId) {
+          await host.sessions.stop(state.sessionId).catch(() => {});
+          state.sessionId = null;
+        }
+        saveState();
+      });
+      sendJson(res, 200, { ok: true });
       return;
     }
     if (req.method === "POST" && url.pathname === "/vpet/launch") {

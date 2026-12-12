@@ -2064,6 +2064,11 @@ ${GUEST_UI_LOOK_CSS}`;
 
 // node_modules/@openchamber/sdk/dist/ui/dom.js
 var STYLE_ID = "oc-sdk-ui-style";
+var clearNode = (node) => {
+  while (node.firstChild) {
+    node.removeChild(node.firstChild);
+  }
+};
 var ensureStyle = (css) => {
   const existing = document.getElementById(STYLE_ID);
   if (existing instanceof HTMLStyleElement) {
@@ -2095,6 +2100,25 @@ var setText = (node, text) => {
   if (node.textContent !== next) {
     node.textContent = next;
   }
+};
+var setAttr = (node, name, value) => {
+  if (value === void 0 || value === null || value === "") {
+    node.removeAttribute(name);
+  } else if (node.getAttribute(name) !== value) {
+    node.setAttribute(name, value);
+  }
+};
+var onOutsideClick = (node, handler) => {
+  const listener = (event) => {
+    if (event.target instanceof Node && node.contains(event.target)) {
+      return;
+    }
+    handler();
+  };
+  document.addEventListener("pointerdown", listener, true);
+  return () => {
+    document.removeEventListener("pointerdown", listener, true);
+  };
 };
 
 // node_modules/@openchamber/sdk/dist/ui/button.js
@@ -2141,6 +2165,303 @@ var mountButton = (root, initial) => {
     dispose: () => {
       node.removeEventListener("click", onClick);
       node.remove();
+    }
+  };
+};
+
+// node_modules/@openchamber/sdk/dist/ui/icons.js
+var SVG_NS = "http://www.w3.org/2000/svg";
+var ICON_PATH = {
+  search: "M18.031 16.617l4.283 4.282-1.415 1.415-4.282-4.283A8.96 8.96 0 0 1 11 20c-4.968 0-9-4.032-9-9s4.032-9 9-9 9 4.032 9 9a8.96 8.96 0 0 1-1.969 5.617zm-2.006-.742A6.977 6.977 0 0 0 18 11c0-3.868-3.133-7-7-7-3.868 0-7 3.132-7 7 0 3.867 3.132 7 7 7a6.977 6.977 0 0 0 4.875-1.975l.15-.15z",
+  chevron: "M12 13.172l4.95-4.95 1.414 1.414L12 16 5.636 9.636 7.05 8.222z",
+  check: "M10 15.172l9.192-9.193 1.415 1.414L10 18l-6.364-6.364 1.414-1.414z",
+  close: "M12 10.586l4.95-4.95 1.414 1.414-4.95 4.95 4.95 4.95-1.414 1.414-4.95-4.95-4.95 4.95-1.414-1.414 4.95-4.95-4.95-4.95L7.05 5.636z"
+};
+var icon = (name, size, className) => {
+  const node = document.createElementNS(SVG_NS, "svg");
+  node.setAttribute("viewBox", "0 0 24 24");
+  node.setAttribute("width", String(size));
+  node.setAttribute("height", String(size));
+  node.style.width = len(size);
+  node.style.height = len(size);
+  node.setAttribute("aria-hidden", "true");
+  node.setAttribute("fill", "currentColor");
+  if (className) {
+    node.setAttribute("class", className);
+  }
+  const path = document.createElementNS(SVG_NS, "path");
+  path.setAttribute("d", ICON_PATH[name]);
+  node.append(path);
+  return node;
+};
+
+// node_modules/@openchamber/sdk/dist/ui/navigation.js
+var navigationKey = (event, axis = "vertical") => {
+  const [next, previous] = axis === "vertical" ? ["ArrowDown", "ArrowUp"] : ["ArrowRight", "ArrowLeft"];
+  if (event.key === next || event.ctrlKey && event.key.toLowerCase() === "n")
+    return "next";
+  if (event.key === previous || event.ctrlKey && event.key.toLowerCase() === "p")
+    return "previous";
+  if (event.key === "Home")
+    return "first";
+  if (event.key === "End")
+    return "last";
+  return null;
+};
+var moveListSelection = (items, currentId, key) => {
+  const enabled = items.filter((item) => !item.disabled);
+  if (enabled.length === 0) {
+    return null;
+  }
+  const first = enabled[0];
+  const last = enabled[enabled.length - 1];
+  if (key === "first" || !first || !last) {
+    return first?.id ?? null;
+  }
+  if (key === "last") {
+    return last.id;
+  }
+  const index = enabled.findIndex((item) => item.id === currentId);
+  if (index === -1) {
+    return key === "next" ? first.id : last.id;
+  }
+  const target = enabled[Math.min(enabled.length - 1, Math.max(0, index + (key === "next" ? 1 : -1)))];
+  return target?.id ?? null;
+};
+
+// node_modules/@openchamber/sdk/dist/ui/option.js
+var optionId = (uid, id) => `${uid}-${id ?? ""}`;
+var createOption = (uid, role, spec, on) => {
+  const node = button("oc-sdk-option");
+  node.id = optionId(uid, spec.id);
+  node.setAttribute("role", role);
+  node.tabIndex = -1;
+  node.disabled = Boolean(spec.disabled);
+  if (role === "option") {
+    node.setAttribute("aria-selected", spec.selected ? "true" : "false");
+  }
+  node.dataset.destructive = spec.destructive ? "true" : "false";
+  const label = el("span", "oc-sdk-option-label");
+  label.textContent = spec.label;
+  node.append(label);
+  if (spec.hint) {
+    const hint = el("span", "oc-sdk-option-hint");
+    hint.textContent = spec.hint;
+    node.append(hint);
+  }
+  if (role === "option") {
+    node.dataset.mark = "check";
+    const check = el("span", "oc-sdk-option-check");
+    check.append(icon("check", 14));
+    node.append(check);
+  }
+  node.addEventListener("pointerenter", on.hover);
+  node.addEventListener("click", on.pick);
+  return node;
+};
+var highlightOption = (container, focusOwner, uid, id) => {
+  const target = optionId(uid, id);
+  for (const child of Array.from(container.children)) {
+    if (child instanceof HTMLElement && child.classList.contains("oc-sdk-option")) {
+      child.dataset.active = child.id === target ? "true" : "false";
+    }
+  }
+  setAttr(focusOwner, "aria-activedescendant", id ? target : null);
+  container.querySelector('[data-active="true"]')?.scrollIntoView({ block: "nearest" });
+};
+
+// node_modules/@openchamber/sdk/dist/ui/popup.js
+var placePopup = (popup, trigger) => {
+  const rect = trigger.getBoundingClientRect();
+  popup.style.minWidth = `${Math.round(rect.width)}px`;
+  popup.style.left = `${Math.round(rect.left)}px`;
+  popup.style.top = `${Math.round(rect.bottom + 4)}px`;
+  const height = popup.offsetHeight;
+  const roomBelow = window.innerHeight - rect.bottom - 8;
+  if (height > roomBelow && rect.top - 8 > roomBelow) {
+    popup.style.top = `${Math.max(8, Math.round(rect.top - 4 - height))}px`;
+  }
+  const overflow = rect.left + popup.offsetWidth - window.innerWidth + 8;
+  if (overflow > 0) {
+    popup.style.left = `${Math.max(8, Math.round(rect.left - overflow))}px`;
+  }
+};
+var openPopup = (host2, trigger, popup, close) => {
+  host2.append(popup);
+  placePopup(popup, trigger);
+  const stopOutside = onOutsideClick(host2, close);
+  const onResize = () => {
+    close();
+  };
+  const onScroll = (event) => {
+    if (event.target instanceof Node && popup.contains(event.target)) {
+      return;
+    }
+    close();
+  };
+  window.addEventListener("resize", onResize);
+  window.addEventListener("scroll", onScroll, true);
+  return () => {
+    stopOutside();
+    window.removeEventListener("resize", onResize);
+    window.removeEventListener("scroll", onScroll, true);
+    popup.remove();
+  };
+};
+
+// node_modules/@openchamber/sdk/dist/ui/select.js
+var filterSelectOptions = (options, query) => {
+  const needle = query.trim().toLowerCase();
+  if (!needle) {
+    return [...options];
+  }
+  return options.filter((option) => option.label.toLowerCase().includes(needle) || option.id.toLowerCase().includes(needle));
+};
+var selectCount = 0;
+var mountSelect = (root, initial) => {
+  ensureStyle(UI_CSS);
+  let props = initial;
+  const uid = `oc-sdk-select-${selectCount += 1}`;
+  const wrap = el("div", "oc-sdk oc-sdk-select");
+  const caption = el("span", "oc-sdk-field-label");
+  caption.id = `${uid}-label`;
+  const trigger = button("oc-sdk-trigger");
+  trigger.setAttribute("aria-haspopup", "listbox");
+  trigger.setAttribute("aria-labelledby", caption.id);
+  const value = el("span", "oc-sdk-trigger-value");
+  trigger.append(value, icon("chevron", 14, "oc-sdk-trigger-chevron"));
+  wrap.append(caption, trigger);
+  root.append(wrap);
+  let query = "";
+  let activeId = null;
+  let closePopup = null;
+  const popup = el("div", "oc-sdk oc-sdk-popup");
+  const searchSlot = el("div", "oc-sdk-popup-search");
+  const search = el("input", "oc-sdk-input");
+  search.type = "text";
+  search.autocomplete = "off";
+  searchSlot.append(search);
+  const listbox = el("div");
+  listbox.setAttribute("role", "listbox");
+  listbox.tabIndex = -1;
+  popup.append(listbox);
+  const visible = () => filterSelectOptions(props.options, props.searchable ? query : "");
+  const focusOwner = () => props.searchable ? search : listbox;
+  const setActive = (id) => {
+    activeId = id;
+    highlightOption(listbox, focusOwner(), uid, id);
+  };
+  const paintOptions = () => {
+    clearNode(listbox);
+    const options = visible();
+    if (options.length === 0) {
+      const empty = el("div", "oc-sdk-popup-empty");
+      empty.textContent = "No matches";
+      listbox.append(empty);
+    }
+    for (const option of options) {
+      listbox.append(createOption(uid, "option", { ...option, selected: option.id === props.value }, {
+        hover: () => setActive(option.id),
+        pick: () => pick(option.id)
+      }));
+    }
+    setActive(options.some((option) => option.id === activeId) ? activeId : options[0]?.id ?? null);
+  };
+  const close = () => {
+    const dispose = closePopup;
+    closePopup = null;
+    dispose?.();
+    query = "";
+    search.value = "";
+    trigger.setAttribute("aria-expanded", "false");
+  };
+  const open = () => {
+    if (closePopup || props.disabled) {
+      return;
+    }
+    activeId = props.value;
+    search.placeholder = props.searchPlaceholder ?? "Search";
+    if (props.searchable)
+      popup.prepend(searchSlot);
+    else
+      searchSlot.remove();
+    paintOptions();
+    closePopup = openPopup(wrap, trigger, popup, close);
+    trigger.setAttribute("aria-expanded", "true");
+    focusOwner().focus();
+  };
+  const pick = (id) => {
+    close();
+    trigger.focus();
+    if (id !== props.value)
+      props.onChange(id);
+  };
+  const onTriggerClick = () => {
+    if (closePopup)
+      close();
+    else
+      open();
+  };
+  const onTriggerKey = (event) => {
+    if (!closePopup && navigationKey(event)) {
+      event.preventDefault();
+      open();
+    }
+  };
+  const onPopupKey = (event) => {
+    const step = navigationKey(event);
+    if (step) {
+      event.preventDefault();
+      setActive(moveListSelection(visible(), activeId, step));
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      if (activeId)
+        pick(activeId);
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      close();
+      trigger.focus();
+    } else if (props.searchable && event.target !== search && event.key.length === 1 && !event.ctrlKey && !event.metaKey) {
+      search.focus();
+    }
+  };
+  const onSearchInput = () => {
+    query = search.value;
+    paintOptions();
+  };
+  const onFocusOut = (event) => {
+    if (closePopup && !(event.relatedTarget instanceof Node && wrap.contains(event.relatedTarget)))
+      close();
+  };
+  const paint = () => {
+    setText(caption, props.label);
+    caption.hidden = !props.label;
+    const current = props.options.find((option) => option.id === props.value);
+    setText(value, current?.label ?? props.placeholder ?? "Select");
+    value.dataset.empty = current ? "false" : "true";
+    trigger.disabled = Boolean(props.disabled);
+    if (closePopup)
+      paintOptions();
+  };
+  trigger.addEventListener("click", onTriggerClick);
+  trigger.addEventListener("keydown", onTriggerKey);
+  popup.addEventListener("keydown", onPopupKey);
+  search.addEventListener("input", onSearchInput);
+  wrap.addEventListener("focusout", onFocusOut);
+  paint();
+  return {
+    update: (next) => {
+      props = { ...props, ...next };
+      paint();
+    },
+    dispose: () => {
+      close();
+      trigger.removeEventListener("click", onTriggerClick);
+      trigger.removeEventListener("keydown", onTriggerKey);
+      popup.removeEventListener("keydown", onPopupKey);
+      search.removeEventListener("input", onSearchInput);
+      wrap.removeEventListener("focusout", onFocusOut);
+      wrap.remove();
     }
   };
 };
@@ -2195,15 +2516,97 @@ function readRunning(body) {
   return typeof parsed?.running === "boolean" ? parsed.running : null;
 }
 
+// src/model-client.js
+function parseBody(body) {
+  try {
+    return JSON.parse(body || "");
+  } catch {
+    return null;
+  }
+}
+async function requestModelSettings(host2) {
+  try {
+    const result = await host2.serviceRequest({ method: "GET", path: "/vpet/model-settings" });
+    const parsed = parseBody(result.body);
+    if (!parsed?.ok) return { ok: false, error: parsed?.error || "\u8BFB\u4E0D\u5230\u684C\u5BA0\u6A21\u578B\u8BBE\u7F6E\u3002" };
+    return {
+      ok: true,
+      model: typeof parsed.model === "string" ? parsed.model : "",
+      variant: typeof parsed.variant === "string" ? parsed.variant : "",
+      variants: Array.isArray(parsed.variants) ? parsed.variants.filter((item) => typeof item === "string") : []
+    };
+  } catch {
+    return { ok: false, error: "\u8BFB\u4E0D\u5230\u684C\u5BA0\u6A21\u578B\u8BBE\u7F6E\u3002" };
+  }
+}
+async function requestModelCatalog(host2) {
+  try {
+    const result = await host2.serviceRequest({ method: "GET", path: "/vpet/models" });
+    const parsed = parseBody(result.body);
+    if (!parsed?.ok) return { ok: false, error: parsed?.error || "\u8BFB\u4E0D\u5230\u6A21\u578B\u5217\u8868\uFF0C\u4E0B\u6B21\u6253\u5F00\u4E0B\u62C9\u4F1A\u518D\u8BD5\u3002" };
+    return {
+      ok: true,
+      models: Array.isArray(parsed.models) ? parsed.models : [],
+      defaultModel: typeof parsed.defaultModel === "string" ? parsed.defaultModel : "",
+      defaultVariant: typeof parsed.defaultVariant === "string" ? parsed.defaultVariant : "",
+      source: typeof parsed.source === "string" ? parsed.source : "none"
+    };
+  } catch {
+    return { ok: false, error: "\u8BFB\u4E0D\u5230\u6A21\u578B\u5217\u8868\uFF0C\u4E0B\u6B21\u6253\u5F00\u4E0B\u62C9\u4F1A\u518D\u8BD5\u3002" };
+  }
+}
+async function saveModelSettings(host2, { model, variant, variants }) {
+  try {
+    const result = await host2.serviceRequest({
+      method: "POST",
+      path: "/vpet/model-settings",
+      body: JSON.stringify({ model, variant, variants })
+    });
+    const parsed = parseBody(result.body);
+    if (result.status >= 400 || !parsed?.ok) {
+      return { ok: false, error: parsed?.error || "\u6CA1\u80FD\u4FDD\u5B58\u6A21\u578B\u8BBE\u7F6E\u3002" };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "\u6CA1\u80FD\u4FDD\u5B58\u6A21\u578B\u8BBE\u7F6E\u3002" };
+  }
+}
+
 // src/panel.js
 var host = connectHost();
 var status = document.querySelector("#status");
+var modelNote = document.querySelector("#model-note");
+var section = document.querySelector("#model-settings");
 var launchButton;
 var refreshButton;
 var busy = false;
+var started = false;
+var modelSelect;
+var variantSelect;
+var saveButton;
+var saving = false;
+var savedModel = "";
+var savedVariant = "";
+var savedVariants = [];
+var selectedModel = "";
+var selectedVariant = "";
+var catalog = null;
+var catalogPromise = null;
+var DEFAULT_MODEL_LABEL = "\u8DDF\u968F OpenChamber \u9ED8\u8BA4";
+var DEFAULT_VARIANT_LABEL = "\u8DDF\u968F\u6A21\u578B\u9ED8\u8BA4";
+var VARIANT_LABELS = {
+  none: "\u5173\u95ED",
+  minimal: "\u6700\u4F4E",
+  low: "\u4F4E",
+  medium: "\u4E2D",
+  high: "\u9AD8",
+  xhigh: "\u5F88\u9AD8",
+  max: "\u6700\u9AD8"
+};
 host.onReady((ctx) => {
   applyHostReady(ctx, document.documentElement);
-  if (launchButton) return;
+  if (started) return;
+  started = true;
   launchButton = mountButton(document.querySelector("#launch"), {
     label: "\u542F\u52A8\u684C\u5BA0",
     variant: "outline",
@@ -2214,6 +2617,7 @@ host.onReady((ctx) => {
     variant: "outline",
     onClick: () => run("\u6B63\u5728\u67E5\u8BE2\u2026", () => requestRunning(host))
   });
+  void setupModels();
 });
 async function run(pending, request) {
   if (busy) return;
@@ -2231,4 +2635,168 @@ async function run(pending, request) {
     launchButton.update({ disabled: false });
     refreshButton.update({ disabled: false });
   }
+}
+async function setupModels() {
+  const settings = await requestModelSettings(host);
+  if (settings.ok) {
+    savedModel = settings.model;
+    savedVariant = settings.variant;
+    savedVariants = settings.variants;
+  }
+  selectedModel = savedModel;
+  selectedVariant = savedVariant;
+  modelSelect = mountSelect(document.querySelector("#model-select"), {
+    label: "\u6A21\u578B",
+    value: selectedModel,
+    options: modelOptions(),
+    searchable: true,
+    searchPlaceholder: "\u641C\u7D22\u6A21\u578B",
+    onChange: (id) => {
+      selectedModel = id;
+      selectedVariant = "";
+      modelSelect.update({ value: id });
+      paintVariants();
+    }
+  });
+  variantSelect = mountSelect(document.querySelector("#variant-select"), {
+    label: "\u601D\u8003\u5F3A\u5EA6",
+    value: selectedVariant,
+    options: variantOptions(currentVariants()),
+    placeholder: "\u5148\u9009\u6A21\u578B",
+    disabled: !variantEnabled(),
+    onChange: (id) => {
+      selectedVariant = id;
+      variantSelect.update({ value: id });
+    }
+  });
+  saveButton = mountButton(document.querySelector("#model-save"), {
+    label: "\u4FDD\u5B58",
+    variant: "outline",
+    onClick: saveModels
+  });
+  section.hidden = false;
+  const trigger = document.querySelector("#model-select .oc-sdk-trigger");
+  trigger?.addEventListener("pointerdown", () => {
+    if (!catalog) void ensureCatalog();
+  });
+  trigger?.addEventListener("keydown", (event) => {
+    if (!catalog && (event.key === "Enter" || event.key === " " || event.key === "ArrowDown")) {
+      void ensureCatalog();
+    }
+  });
+  if (!settings.ok) {
+    setNote(settings.error, "error");
+  } else {
+    setNote("\u6253\u5F00\u300C\u6A21\u578B\u300D\u4E0B\u62C9\u65F6\u624D\u4F1A\u8BFB\u53D6\u672C\u673A\u6A21\u578B\u5217\u8868\u3002", "info");
+  }
+}
+function modelOptions() {
+  const options = [{ id: "", label: DEFAULT_MODEL_LABEL }];
+  const seen = /* @__PURE__ */ new Set([""]);
+  if (catalog) {
+    for (const model of catalog.models) {
+      if (seen.has(model.id)) continue;
+      seen.add(model.id);
+      const provider = model.id.split("/")[0];
+      const hint = model.id === catalog.defaultModel ? "OpenChamber \u9ED8\u8BA4" : model.id;
+      options.push({ id: model.id, label: `${model.label} \xB7 ${provider}`, hint });
+    }
+  }
+  if (savedModel && !seen.has(savedModel)) {
+    seen.add(savedModel);
+    options.push({ id: savedModel, label: savedModel, hint: "\u5F53\u524D\u4FDD\u5B58" });
+  }
+  if (selectedModel && !seen.has(selectedModel)) {
+    seen.add(selectedModel);
+    options.push({ id: selectedModel, label: selectedModel, hint: "\u5F53\u524D\u9009\u62E9" });
+  }
+  return options;
+}
+function currentVariants() {
+  if (selectedModel && catalog) {
+    const entry = catalog.models.find((model) => model.id === selectedModel);
+    if (entry) return entry.variants;
+  }
+  if (selectedModel && selectedModel === savedModel) return savedVariants;
+  return [];
+}
+function variantOptions(variants) {
+  const options = [{ id: "", label: DEFAULT_VARIANT_LABEL }];
+  const seen = /* @__PURE__ */ new Set([""]);
+  for (const id of variants) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const label = VARIANT_LABELS[id] ? `${VARIANT_LABELS[id]}\uFF08${id}\uFF09` : id;
+    options.push({ id, label });
+  }
+  if (selectedVariant && !seen.has(selectedVariant)) {
+    options.push({ id: selectedVariant, label: selectedVariant });
+  }
+  return options;
+}
+function variantEnabled() {
+  return Boolean(selectedModel) && currentVariants().length > 0;
+}
+function paintVariants() {
+  const variants = currentVariants();
+  variantSelect.update({
+    options: variantOptions(variants),
+    value: selectedVariant,
+    disabled: !selectedModel || variants.length === 0
+  });
+}
+async function ensureCatalog() {
+  if (catalog) return;
+  if (catalogPromise) return catalogPromise;
+  catalogPromise = (async () => {
+    setNote("\u6B63\u5728\u8BFB\u53D6\u6A21\u578B\u5217\u8868\u2026", "info");
+    const result = await requestModelCatalog(host);
+    if (!result.ok) {
+      setNote(result.error, "error");
+      return;
+    }
+    catalog = result;
+    modelSelect.update({ options: modelOptions() });
+    paintVariants();
+    if (result.source === "opencode") {
+      setNote("\u6A21\u578B\u5217\u8868\u6765\u81EA\u672C\u673A OpenCode\u3002", "info");
+    } else if (result.source === "settings") {
+      setNote("\u6CA1\u627E\u5230 opencode \u547D\u4EE4\uFF0C\u5148\u7528 OpenChamber \u7684\u6536\u85CF\u548C\u6700\u8FD1\u6A21\u578B\u3002", "info");
+    } else {
+      setNote("\u6CA1\u627E\u5230\u53EF\u7528\u6A21\u578B\uFF0C\u6682\u65F6\u53EA\u80FD\u8DDF\u968F OpenChamber \u9ED8\u8BA4\u3002", "error");
+    }
+  })().finally(() => {
+    catalogPromise = null;
+  });
+  return catalogPromise;
+}
+async function saveModels() {
+  if (saving) return;
+  saving = true;
+  saveButton.update({ disabled: true });
+  setNote("\u6B63\u5728\u4FDD\u5B58\u2026", "info");
+  try {
+    const variants = currentVariants();
+    const result = await saveModelSettings(host, {
+      model: selectedModel,
+      variant: selectedVariant,
+      variants
+    });
+    if (!result.ok) {
+      setNote(result.error, "error");
+      return;
+    }
+    savedModel = selectedModel;
+    savedVariant = selectedVariant;
+    savedVariants = variants;
+    setNote("\u5DF2\u4FDD\u5B58\u3002\u5F53\u524D\u5BF9\u8BDD\u4F1A\u7ED3\u675F\uFF0C\u4E0B\u4E00\u53E5\u5F00\u59CB\u4F7F\u7528\u65B0\u8BBE\u7F6E\u3002", "success");
+  } finally {
+    saving = false;
+    saveButton.update({ disabled: false });
+  }
+}
+function setNote(text, kind) {
+  modelNote.textContent = text || "";
+  if (kind) modelNote.dataset.kind = kind;
+  else delete modelNote.dataset.kind;
 }

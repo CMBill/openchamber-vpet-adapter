@@ -1,6 +1,6 @@
 {
   "name": "vpet-openchamber",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -23,7 +23,7 @@
     "id": "vpet",
     "name": "VPet",
     "icon": "chat-smile-2",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "contributes": {
       "panel": {
         "entry": "panel/index.html"

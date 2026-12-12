@@ -21,10 +21,40 @@
   #status[data-kind="error"] { color: var(--oc-error-text, inherit); }
   #status[data-kind="success"] { color: var(--oc-success-text, inherit); }
   #status[data-kind="info"] { color: var(--oc-info-text, inherit); }
+  #model-settings {
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid var(--oc-border, color-mix(in srgb, currentColor 20%, transparent));
+  }
+  #model-settings h2 {
+    margin: 0 0 10px;
+    font-size: 0.93em;
+    font-weight: 600;
+  }
+  #model-select,
+  #variant-select {
+    margin-bottom: 10px;
+  }
+  #model-note {
+    min-height: 1.4em;
+    margin: 2px 0 10px;
+    color: var(--oc-muted, inherit);
+    font-size: 0.85em;
+  }
+  #model-note[data-kind="error"] { color: var(--oc-error-text, inherit); }
+  #model-note[data-kind="success"] { color: var(--oc-success-text, inherit); }
+  #model-note[data-kind="info"] { color: var(--oc-info-text, inherit); }
 </style>
 <div id="actions">
   <div id="launch"></div>
   <div id="refresh"></div>
 </div>
 <p id="status"></p>
+<section id="model-settings" hidden>
+  <h2>桌宠模型</h2>
+  <div id="model-select"></div>
+  <div id="variant-select"></div>
+  <p id="model-note"></p>
+  <div id="model-actions"><div id="model-save"></div></div>
+</section>
 <script type="module" src="./main.js"></script>

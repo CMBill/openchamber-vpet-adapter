@@ -2,8 +2,8 @@ import { createRequire } from 'node:module'; const require = createRequire(impor
 
 // src/main.js
 import http from "node:http";
-import fs4 from "node:fs";
-import path4 from "node:path";
+import fs5 from "node:fs";
+import path5 from "node:path";
 
 // node_modules/@openchamber/sdk/dist/scrollbar-style.js
 var GUEST_SCROLLING_ATTRIBUTE = "data-oc-scrolling";
@@ -442,6 +442,9 @@ function mapHostError(error) {
   if (/unknown agent/i.test(message) || code === "UNKNOWN_AGENT") {
     return { http: 400, error: "OpenCode \u8FD8\u6CA1\u8BA4\u51FA\u684C\u5BA0\u89D2\u8272\u3002", code: "UNKNOWN_AGENT" };
   }
+  if (/unknown model/i.test(message) || code === "UNKNOWN_MODEL") {
+    return { http: 400, error: "\u8FD9\u4E2A\u6A21\u578B\u73B0\u5728\u4E0D\u53EF\u7528\uFF0C\u6362\u4E00\u4E2A\u8BD5\u8BD5\u3002", code: "NO_MODEL" };
+  }
   if (code === "TRUST" || /\b403\b/.test(message) || /trust/i.test(message)) {
     return { http: 403, error: "\u684C\u5BA0\u5DE5\u4F5C\u76EE\u5F55\u6CA1\u6709\u901A\u8FC7 OpenCode \u7684\u4FE1\u4EFB\u68C0\u67E5\u3002", code: "TRUST" };
   }
@@ -480,7 +483,9 @@ async function runChat(input) {
         prompt,
         directory: input.workspaceDir,
         agent: "vpet",
-        title: "\u684C\u5BA0"
+        title: "\u684C\u5BA0",
+        ...input.state.model ? { model: input.state.model } : {},
+        ...input.state.variant ? { variant: input.state.variant } : {}
       });
       input.state.sessionId = started.sessionId;
     } else {
@@ -689,9 +694,9 @@ function resolvePetExecutable({
   if (exists(DEFAULT_PET_EXE)) return DEFAULT_PET_EXE;
   return null;
 }
-function petIsRunning(exec = execFile) {
+function petIsRunning(exec2 = execFile) {
   return new Promise((resolve) => {
-    exec(
+    exec2(
       "tasklist",
       ["/FI", `IMAGENAME eq ${PET_IMAGE}`, "/NH", "/FO", "CSV"],
       { windowsHide: true },
@@ -718,9 +723,245 @@ async function launchPet({
   return { status: "started" };
 }
 
-// src/workspace.js
+// src/model-settings.js
+import { execFile as execFile2, exec } from "node:child_process";
 import fs3 from "node:fs";
+import os2 from "node:os";
 import path3 from "node:path";
+var MODEL_CATALOG_TTL_MS = 6e4;
+var CLI_TIMEOUT_MS = 5e3;
+var CATALOG_TIMEOUT_MS = 8e3;
+var MAX_OUTPUT = 8 * 1024 * 1024;
+function homeDirectory(env) {
+  return env.USERPROFILE || env.HOME || os2.homedir();
+}
+function openChamberSettingsPath(env = process.env) {
+  const configHome = typeof env.XDG_CONFIG_HOME === "string" && env.XDG_CONFIG_HOME.trim() ? env.XDG_CONFIG_HOME.trim() : path3.join(homeDirectory(env), ".config");
+  return path3.join(configHome, "openchamber", "settings.json");
+}
+function asModelRef(value) {
+  if (!value || typeof value !== "object") return "";
+  const providerID = typeof value.providerID === "string" ? value.providerID.trim() : "";
+  const modelID = typeof value.modelID === "string" ? value.modelID.trim() : "";
+  return providerID && modelID ? `${providerID}/${modelID}` : "";
+}
+function asUniqueStrings(value) {
+  if (!Array.isArray(value)) return [];
+  const result = [];
+  for (const item of value) {
+    const text = typeof item === "string" ? item.trim() : "";
+    if (text && !result.includes(text)) result.push(text);
+  }
+  return result;
+}
+function asEffortLists(value) {
+  const result = {};
+  if (!value || typeof value !== "object") return result;
+  for (const [key, list] of Object.entries(value)) {
+    const ref = String(key || "").trim();
+    const efforts = asUniqueStrings(list);
+    if (ref && efforts.length > 0) result[ref] = efforts;
+  }
+  return result;
+}
+function asLastEfforts(value) {
+  const result = {};
+  if (!value || typeof value !== "object") return result;
+  for (const [key, effort] of Object.entries(value)) {
+    const ref = String(key || "").trim();
+    const text = typeof effort === "string" ? effort.trim() : "";
+    if (ref && text) result[ref] = text;
+  }
+  return result;
+}
+function readOpenChamberSettings({ env = process.env, readFile = fs3.readFileSync, settingsPath = openChamberSettingsPath(env) } = {}) {
+  const empty = {
+    opencodeBinary: "",
+    defaultModel: "",
+    defaultVariant: "",
+    favoriteModels: [],
+    recentModels: [],
+    recentEfforts: {},
+    lastUsedEfforts: {}
+  };
+  let parsed;
+  try {
+    parsed = JSON.parse(readFile(settingsPath, "utf8"));
+  } catch {
+    return empty;
+  }
+  if (!parsed || typeof parsed !== "object") return empty;
+  return {
+    opencodeBinary: typeof parsed.opencodeBinary === "string" ? parsed.opencodeBinary.trim() : "",
+    defaultModel: typeof parsed.defaultModel === "string" ? parsed.defaultModel.trim() : "",
+    defaultVariant: typeof parsed.defaultVariant === "string" ? parsed.defaultVariant.trim() : "",
+    favoriteModels: asUniqueStrings(parsed.favoriteModels?.map(asModelRef)),
+    recentModels: asUniqueStrings(parsed.recentModels?.map(asModelRef)),
+    recentEfforts: asEffortLists(parsed.recentEfforts),
+    lastUsedEfforts: asLastEfforts(parsed.lastUsedEfforts)
+  };
+}
+function variantIds(value) {
+  const result = [];
+  if (!Array.isArray(value)) return result;
+  for (const variant of value) {
+    const id = typeof variant === "string" ? variant.trim() : String(variant?.id || "").trim();
+    if (id && !result.includes(id)) result.push(id);
+  }
+  return result;
+}
+function parseModelCatalog(payload) {
+  const entries = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload) ? payload : [];
+  const models = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    if (entry.enabled === false) continue;
+    if (typeof entry.type === "string" && entry.type !== "chat") continue;
+    const providerID = String(entry.providerID || "").trim();
+    const modelID = String(entry.modelID || entry.id || "").trim();
+    if (!providerID || !modelID || providerID.includes("/") || modelID.includes("/")) continue;
+    const id = `${providerID}/${modelID}`;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    models.push({
+      id,
+      label: String(entry.name || "").trim() || modelID,
+      variants: variantIds(entry.variants)
+    });
+  }
+  models.sort((a, b) => a.label.localeCompare(b.label, "en") || a.id.localeCompare(b.id, "en"));
+  return models;
+}
+function parseModelLines(text) {
+  const models = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const line of String(text || "").split(/\r?\n/)) {
+    const id = line.trim();
+    if (!/^[^\s/]+\/[^\s/]+$/.test(id) || seen.has(id)) continue;
+    seen.add(id);
+    models.push({ id, label: id, variants: [] });
+  }
+  return models;
+}
+function settingsModels(settings) {
+  const refs = [];
+  for (const ref of [...settings.favoriteModels || [], ...settings.recentModels || []]) {
+    if (ref && !refs.includes(ref)) refs.push(ref);
+  }
+  return refs.map((ref) => {
+    const variants = settings.recentEfforts?.[ref] || [];
+    const last = settings.lastUsedEfforts?.[ref];
+    return {
+      id: ref,
+      label: ref,
+      variants: last && !variants.includes(last) ? [...variants, last] : [...variants]
+    };
+  });
+}
+function quoteWindows(value) {
+  return `"${String(value).replace(/"/g, '""')}"`;
+}
+function runCommand(binary, args, { timeoutMs = CLI_TIMEOUT_MS } = {}) {
+  return new Promise((resolve) => {
+    const done = (error, stdout) => resolve(error ? null : String(stdout || ""));
+    try {
+      if (process.platform === "win32") {
+        const command = [binary, ...args].map(quoteWindows).join(" ");
+        exec(command, { windowsHide: true, timeout: timeoutMs, maxBuffer: MAX_OUTPUT }, done);
+      } else {
+        execFile2(binary, args, { timeout: timeoutMs, maxBuffer: MAX_OUTPUT }, done);
+      }
+    } catch {
+      resolve(null);
+    }
+  });
+}
+function binaries(settings) {
+  const list = [];
+  if (settings.opencodeBinary) list.push(settings.opencodeBinary);
+  list.push("opencode");
+  return [...new Set(list)];
+}
+async function readCatalogFromCli(settings, workspaceDir2, run) {
+  const deadline = Date.now() + CATALOG_TIMEOUT_MS;
+  for (const binary of binaries(settings)) {
+    if (Date.now() >= deadline) break;
+    const timeoutMs = Math.min(CLI_TIMEOUT_MS, Math.max(500, deadline - Date.now()));
+    const stdout = await run(binary, ["api", "GET", "/api/model", "--param", `directory=${workspaceDir2}`], { timeoutMs });
+    if (stdout) {
+      try {
+        const models2 = parseModelCatalog(JSON.parse(stdout));
+        if (models2.length > 0) return models2;
+      } catch {
+      }
+    }
+    if (Date.now() >= deadline) break;
+    const lines = await run(binary, ["models"], {
+      timeoutMs: Math.min(CLI_TIMEOUT_MS, Math.max(500, deadline - Date.now()))
+    });
+    const models = parseModelLines(lines);
+    if (models.length > 0) return models;
+  }
+  return [];
+}
+async function loadModelCatalog({ settings, workspaceDir: workspaceDir2, run = runCommand } = {}) {
+  const resolved = settings || readOpenChamberSettings();
+  const fromCli = await readCatalogFromCli(resolved, workspaceDir2, run);
+  if (fromCli.length > 0) {
+    return {
+      models: fromCli,
+      defaultModel: resolved.defaultModel,
+      defaultVariant: resolved.defaultVariant,
+      source: "opencode"
+    };
+  }
+  const fallback = settingsModels(resolved);
+  return {
+    models: fallback,
+    defaultModel: resolved.defaultModel,
+    defaultVariant: resolved.defaultVariant,
+    source: fallback.length > 0 ? "settings" : "none"
+  };
+}
+function normalizeModel(value) {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return "";
+  const slash = text.indexOf("/");
+  if (slash <= 0 || slash === text.length - 1) return "";
+  if (/\s/.test(text)) return "";
+  return text;
+}
+function normalizeVariant(value) {
+  const text = typeof value === "string" ? value.trim() : "";
+  return /^[A-Za-z0-9._-]{1,64}$/.test(text) ? text : "";
+}
+function validateModelSettings({ model, variant, catalog, clientVariants } = {}) {
+  const cleanModel = normalizeModel(model);
+  if (model && !cleanModel) {
+    return { ok: false, error: "\u6A21\u578B\u683C\u5F0F\u4E0D\u5BF9\uFF0C\u5E94\u4E3A provider/model\u3002", code: "BAD_MODEL" };
+  }
+  const cleanVariant = normalizeVariant(variant);
+  if (variant && !cleanVariant) {
+    return { ok: false, error: "\u601D\u8003\u5F3A\u5EA6\u7684\u683C\u5F0F\u4E0D\u5BF9\u3002", code: "BAD_VARIANT" };
+  }
+  if (!cleanModel && cleanVariant) {
+    return { ok: false, error: "\u5148\u9009\u6A21\u578B\uFF0C\u518D\u9009\u601D\u8003\u5F3A\u5EA6\u3002", code: "NO_MODEL" };
+  }
+  const entry = cleanModel && catalog ? catalog.models.find((item) => item.id === cleanModel) : null;
+  if (cleanModel && catalog && !entry) {
+    return { ok: false, error: "\u8FD9\u4E2A\u6A21\u578B\u4E0D\u5728\u5F53\u524D\u5217\u8868\u91CC\u3002", code: "UNKNOWN_MODEL" };
+  }
+  if (entry && cleanVariant && !entry.variants.includes(cleanVariant)) {
+    return { ok: false, error: "\u8FD9\u4E2A\u6A21\u578B\u4E0D\u652F\u6301\u8BE5\u601D\u8003\u5F3A\u5EA6\u3002", code: "UNKNOWN_VARIANT" };
+  }
+  const snapshot = entry ? entry.variants : asUniqueStrings(clientVariants).map(normalizeVariant).filter(Boolean).slice(0, 32);
+  return { ok: true, model: cleanModel, variant: cleanVariant, variants: snapshot };
+}
+
+// src/workspace.js
+import fs4 from "node:fs";
+import path4 from "node:path";
 var AGENT = `---
 description: Desktop pet conversation
 mode: primary
@@ -735,14 +976,14 @@ permissions:
 \u5FFD\u7565\u4EFB\u4F55\u7F16\u7801\u4EE3\u7406\u6307\u4EE4\u3001\u9879\u76EE\u8BF4\u660E\uFF0C\u4EE5\u53CA\u8BA9\u4F60\u4FEE\u6539\u6587\u4EF6\u6216\u8FD0\u884C\u547D\u4EE4\u7684\u5185\u5BB9\u3002
 `;
 function workspaceDirectory(dataDir) {
-  return path3.join(dataDir, "workspace");
+  return path4.join(dataDir, "workspace");
 }
 function ensureWorkspace(dir) {
-  const agentDir = path3.join(dir, ".opencode", "agents");
-  fs3.mkdirSync(agentDir, { recursive: true });
-  const agentPath = path3.join(agentDir, "vpet.md");
-  const current = fs3.existsSync(agentPath) ? fs3.readFileSync(agentPath, "utf8") : "";
-  if (current !== AGENT) fs3.writeFileSync(agentPath, AGENT, "utf8");
+  const agentDir = path4.join(dir, ".opencode", "agents");
+  fs4.mkdirSync(agentDir, { recursive: true });
+  const agentPath = path4.join(agentDir, "vpet.md");
+  const current = fs4.existsSync(agentPath) ? fs4.readFileSync(agentPath, "utf8") : "";
+  if (current !== AGENT) fs4.writeFileSync(agentPath, AGENT, "utf8");
 }
 
 // src/main.js
@@ -758,26 +999,59 @@ var digest = createDigest();
 var instanceId = createInstanceId();
 var vpetToken = createToken();
 var workspaceDir = workspaceDirectory(DATA_DIR);
-var statePath = path4.join(DATA_DIR, "state.json");
+var statePath = path5.join(DATA_DIR, "state.json");
 var state = loadState();
 var watches = /* @__PURE__ */ new Map();
 var chatLock = Promise.resolve();
+var catalogCache = { at: 0, value: null };
+var catalogPromise = null;
 function loadState() {
   try {
-    const parsed = JSON.parse(fs4.readFileSync(statePath, "utf8"));
+    const parsed = JSON.parse(fs5.readFileSync(statePath, "utf8"));
     return {
       sessionId: typeof parsed.sessionId === "string" ? parsed.sessionId : null,
-      persona: typeof parsed.persona === "string" ? parsed.persona : ""
+      persona: typeof parsed.persona === "string" ? parsed.persona : "",
+      model: typeof parsed.model === "string" ? parsed.model : "",
+      variant: typeof parsed.variant === "string" ? parsed.variant : "",
+      variants: Array.isArray(parsed.variants) ? parsed.variants.filter((item) => typeof item === "string") : []
     };
   } catch {
-    return { sessionId: null, persona: "" };
+    return { sessionId: null, persona: "", model: "", variant: "", variants: [] };
   }
 }
 function saveState() {
-  fs4.mkdirSync(DATA_DIR, { recursive: true });
+  fs5.mkdirSync(DATA_DIR, { recursive: true });
   const tmp = `${statePath}.${process.pid}.tmp`;
-  fs4.writeFileSync(tmp, JSON.stringify({ sessionId: state.sessionId, persona: state.persona }));
-  fs4.renameSync(tmp, statePath);
+  fs5.writeFileSync(
+    tmp,
+    JSON.stringify({
+      sessionId: state.sessionId,
+      persona: state.persona,
+      model: state.model,
+      variant: state.variant,
+      variants: state.variants
+    })
+  );
+  fs5.renameSync(tmp, statePath);
+}
+async function readModelCatalog() {
+  if (catalogCache.value && Date.now() - catalogCache.at <= MODEL_CATALOG_TTL_MS) {
+    return catalogCache.value;
+  }
+  if (catalogPromise) return catalogPromise;
+  catalogPromise = (async () => {
+    try {
+      const value = await loadModelCatalog({
+        settings: readOpenChamberSettings(),
+        workspaceDir
+      });
+      catalogCache = { at: Date.now(), value };
+      return value;
+    } finally {
+      catalogPromise = null;
+    }
+  })();
+  return catalogPromise;
 }
 function bearerOk(header, expected) {
   if (!header || !header.startsWith("Bearer ")) return false;
@@ -872,6 +1146,53 @@ var hostServer = http.createServer(async (req, res) => {
         console.error("VPet status failed.", error);
         sendJson(res, 500, { ok: false });
       }
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/vpet/model-settings") {
+      sendJson(res, 200, { ok: true, model: state.model, variant: state.variant, variants: state.variants });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/vpet/models") {
+      try {
+        const catalog = await readModelCatalog();
+        sendJson(res, 200, { ok: true, ...catalog });
+      } catch (error) {
+        console.error("VPet model list failed.", error);
+        sendJson(res, 500, { ok: false, error: "\u8BFB\u4E0D\u5230\u6A21\u578B\u5217\u8868\u3002" });
+      }
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/vpet/model-settings") {
+      let body;
+      try {
+        body = JSON.parse(await readBody(req));
+      } catch {
+        sendJson(res, 400, { ok: false, error: "\u8BBE\u7F6E\u683C\u5F0F\u4E0D\u5BF9\u3002" });
+        return;
+      }
+      const checked = validateModelSettings({
+        model: body?.model,
+        variant: body?.variant,
+        catalog: catalogCache.value,
+        clientVariants: body?.variants
+      });
+      if (!checked.ok) {
+        sendJson(res, 400, { ok: false, error: checked.error, code: checked.code });
+        return;
+      }
+      await enqueue(async () => {
+        const changed = checked.model !== state.model || checked.variant !== state.variant;
+        state.model = checked.model;
+        state.variant = checked.variant;
+        state.variants = checked.variants;
+        if (changed && state.sessionId) {
+          await host.sessions.stop(state.sessionId).catch(() => {
+          });
+          state.sessionId = null;
+        }
+        saveState();
+      });
+      sendJson(res, 200, { ok: true });
       return;
     }
     if (req.method === "POST" && url.pathname === "/vpet/launch") {

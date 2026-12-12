@@ -17,6 +17,9 @@ export function mapHostError(error) {
   if (/unknown agent/i.test(message) || code === "UNKNOWN_AGENT") {
     return { http: 400, error: "OpenCode 还没认出桌宠角色。", code: "UNKNOWN_AGENT" };
   }
+  if (/unknown model/i.test(message) || code === "UNKNOWN_MODEL") {
+    return { http: 400, error: "这个模型现在不可用，换一个试试。", code: "NO_MODEL" };
+  }
   if (code === "TRUST" || /\b403\b/.test(message) || /trust/i.test(message)) {
     return { http: 403, error: "桌宠工作目录没有通过 OpenCode 的信任检查。", code: "TRUST" };
   }
@@ -35,7 +38,7 @@ export function mapHostError(error) {
  *     lastReply: (sessionId: string) => Promise<string | null>,
  *     stop: (sessionId: string) => Promise<unknown>,
  *   },
- *   state: { sessionId: string | null, persona: string },
+ *   state: { sessionId: string | null, persona: string, model?: string, variant?: string },
  *   workspaceDir: string,
  *   recentWork: string,
  *   pet: { petName?: string, mode?: string, likability?: number | string, persona?: string, text: string, includeRecentWork?: boolean },
@@ -77,6 +80,8 @@ export async function runChat(input) {
         directory: input.workspaceDir,
         agent: "vpet",
         title: "桌宠",
+        ...(input.state.model ? { model: input.state.model } : {}),
+        ...(input.state.variant ? { variant: input.state.variant } : {}),
       });
       input.state.sessionId = started.sessionId;
     } else {
